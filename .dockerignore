@@ -1,0 +1,13 @@
+**
+!package.json
+!package-lock.json
+!tsconfig.json
+!vite.config.mjs
+!index.html
+!src/
+!public/
+!server/
+!content/
+content/**
+!content/posts/
+!content/posts/*.md

@@ -1,0 +1,125 @@
+name: Deploy do blog
+
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+concurrency:
+  group: blog-deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  publish:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    name: Testar e publicar imagem
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.publish.outputs.image }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Montar imagem
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:sha-${GITHUB_SHA}"
+          echo "BLOG_IMAGE=$image" >> "$GITHUB_ENV"
+          docker build --pull --tag "$image" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
+
+      - name: Validar com Docker Compose
+        run: |
+          BLOG_ADMIN_PASSWORD_HASH=$(printf '%032d:%0128d' 0 0)
+          export BLOG_ADMIN_PASSWORD_HASH
+          trap 'docker compose -p blog-smoke down --volumes' EXIT
+          if ! docker compose -p blog-smoke up --no-build --pull never --wait --wait-timeout 60; then
+            docker compose -p blog-smoke logs blog
+            exit 1
+          fi
+          curl --fail --silent --show-error http://127.0.0.1:4173/ --output /dev/null
+
+      - name: Publicar no GHCR
+        id: publish
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker image push "$BLOG_IMAGE"
+          image=$(docker image inspect --format '{{index .RepoDigests 0}}' "$BLOG_IMAGE")
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    if: vars.BLOG_DEPLOY_DOCKER_HOST != ''
+    name: Atualizar servidor de produção
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Configurar acesso ao servidor e ao GHCR
+        env:
+          SSH_KEY: ${{ secrets.BLOG_DEPLOY_SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.BLOG_DEPLOY_KNOWN_HOSTS }}
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          : "${SSH_KEY:?Configure BLOG_DEPLOY_SSH_KEY}"
+          : "${SSH_KNOWN_HOSTS:?Configure BLOG_DEPLOY_KNOWN_HOSTS}"
+          install -d -m 700 ~/.ssh
+          umask 077
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/blog_deploy
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<'EOF'
+          Host *
+            IdentityFile ~/.ssh/blog_deploy
+            IdentitiesOnly yes
+            BatchMode yes
+            StrictHostKeyChecking yes
+          EOF
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Aplicar imagem e aguardar verificação de saúde
+        env:
+          DOCKER_HOST: ${{ vars.BLOG_DEPLOY_DOCKER_HOST }}
+          BLOG_IMAGE: ${{ needs.publish.outputs.image }}
+          BLOG_ADMIN_PASSWORD_HASH: ${{ secrets.BLOG_ADMIN_PASSWORD_HASH }}
+          BLOG_PUBLIC_ORIGIN: ${{ vars.BLOG_PUBLIC_ORIGIN }}
+          BLOG_PORT: ${{ vars.BLOG_PORT }}
+        run: |
+          if [[ "$DOCKER_HOST" != ssh://* || "$BLOG_IMAGE" != ghcr.io/*@sha256:* ]]; then
+            echo 'Configure um destino SSH e use a imagem publicada pelo pipeline.' >&2
+            exit 1
+          fi
+
+          previous_container=$(docker compose ps --quiet blog)
+          previous_image=''
+          if [[ -n "$previous_container" ]]; then
+            previous_image=$(docker inspect --format '{{.Config.Image}}' "$previous_container")
+          fi
+
+          docker image pull "$BLOG_IMAGE"
+          if docker compose up --no-build --pull never --wait --wait-timeout 90; then
+            exit 0
+          fi
+
+          docker compose logs --tail 100 blog || true
+          if [[ -n "$previous_image" && "$previous_image" != "$BLOG_IMAGE" ]]; then
+            echo 'Restaurando a imagem anterior.'
+            BLOG_IMAGE="$previous_image" docker compose up --no-build --pull never --wait --wait-timeout 90
+          fi
+          exit 1
