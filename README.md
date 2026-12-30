@@ -67,3 +67,9 @@ No repositório GitHub, configure os valores abaixo. O servidor deve estar acess
 | Secret | `BLOG_ADMIN_PASSWORD_HASH` | Hash da senha do administrador no formato `salt:hash`. |
 
 As variáveis da aplicação e os secrets podem ser definidos no repositório ou no ambiente `production`. O pipeline usa o `GITHUB_TOKEN` do próprio workflow para publicar e baixar a imagem no GHCR. [Publicação de imagens no GitHub](https://docs.github.com/en/actions/tutorials/publish-packages/publish-docker-images)
+
+## Frontend na Vercel
+
+A Vercel serve o build do Vite. O arquivo `vercel.mjs` permite abrir as páginas diretamente pelo endereço, inclusive `/sobre`, `/login` e os links de publicações. [Configuração de rotas na Vercel](https://vercel.com/docs/routing/rewrites)
+
+Para usar o login, as publicações e os uploads na Vercel, publique o servidor Node com armazenamento persistente e configure `BLOG_BACKEND_URL` no ambiente de produção da Vercel com a origem HTTPS desse servidor. No servidor Node, defina `BLOG_PUBLIC_ORIGIN` com a origem HTTPS que o visitante abre no navegador. A Vercel encaminha `/api/` e `/uploads/` ao servidor Node e aplica mudanças nessas variáveis no próximo deploy. [Configuração programática da Vercel](https://vercel.com/docs/project-configuration/vercel-ts)

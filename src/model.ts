@@ -45,6 +45,9 @@ export async function api<T>(path: string, options?: { method: string; data?: un
       body: JSON.stringify(options.data),
     }),
   })
+  if (!response.headers.get('content-type')?.includes('application/json')) {
+    throw new Error('O servidor do blog está indisponível no momento.')
+  }
   const data = await response.json()
   if (!response.ok) throw new Error(data.error || 'Não foi possível concluir a operação.')
   return data as T

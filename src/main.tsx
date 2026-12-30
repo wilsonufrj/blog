@@ -73,7 +73,7 @@ function useApi<T>(path: string) {
   return { data, setData, error }
 }
 
-function LoginPage({ destination }: { destination: string }) {
+function LoginPage({ destination, sessionError }: { destination: string; sessionError?: string }) {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
 
@@ -102,7 +102,7 @@ function LoginPage({ destination }: { destination: string }) {
       <form className="panel access-form" onSubmit={submit}>
         <label>Usuário <input name="username" required maxLength={64} autoComplete="username" autoCapitalize="none" /></label>
         <label>Senha <input name="password" required maxLength={256} type="password" autoComplete="current-password" /></label>
-        {error && <p className="feedback error" role="alert">{error}</p>}
+        {(error || sessionError) && <p className="feedback error" role="alert">{error || sessionError}</p>}
         <button className="button button-primary" disabled={pending}>{pending ? 'Entrando…' : 'Entrar'}</button>
       </form>
     </section>
@@ -276,7 +276,9 @@ function App() {
 
   let content
   if (page === 'editor' || page === 'admin' || page === 'login') {
-    if (!session) {
+    if (page === 'login' && !authenticated) {
+      content = <LoginPage destination="/admin" sessionError={sessionError} />
+    } else if (!session) {
       content = <main className="shell editor-page">{sessionError ?
         <p className="feedback error" role="alert">{sessionError}</p> :
         <p className="feedback" role="status">Verificando sessão…</p>}</main>
